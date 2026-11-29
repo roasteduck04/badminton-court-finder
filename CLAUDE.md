@@ -8,7 +8,7 @@ Badminton court keypoint detection from non-standard camera angles. Research pro
 - `src/preprocessing/` - 7-channel input pipeline (RGB + grayscale + CLAHE + Canny + green court-colour mask), `letterbox.py`, augmentation
 - `src/training/` - Dataset, training loop (CLI), `TrainConfig`
 - `src/evaluation/` - Metrics (definitions at top of `metrics.py`) and the evaluation CLI
-- `src/inference/` - `CourtPredictor`, heatmap decoding (`decode.py`), visualization
+- `src/inference/` - `CourtPredictor`, heatmap decoding (`decode.py`), line-aware homography refinement + multi-hypothesis verification (`line_refine.py`, C1/C2, see `docs/line-refinement.md`), visualization
 - `src/data_manifest.py` - Grouping, splitting, canonicalization and QA helpers used by `scripts/prepare_colab.py`
 - `src/court_geometry.py` - Court dimensions, 30 keypoints in 6x5 grid, symmetry permutations, `canonicalize`, homography utils
 - `src/tools/blender_*.py` - Blender synthetic data pipeline (runs inside Blender's Python, not project Python); shared constants in `blender_common.py`
@@ -18,8 +18,9 @@ Badminton court keypoint detection from non-standard camera angles. Research pro
 - `src/tools/annotator.html` + `serve_annotator.py` - Browser annotator (127.0.0.1:8000); `annotator.py` - Tkinter annotator
 - `src/tools/serve_review.py` - Inference review UI (127.0.0.1:8001)
 - `src/tools/scrape_courts.py`, `extract_frames.py`, `convert_dataset.py`, `coco_to_cvn.py`, `run_inference.py` (Roboflow API)
-- `scripts/` - `prepare_colab.py` (leak-free dataset build), `qa_annotations.py`, `canonicalize_annotations.py`, `nn_baseline.py`, `summarize_runs.py`, `generate.py`, `prepare_roboflow.py`; `runpod/run_experiments.sh` (GPU training driver, see `docs/runpod.md`)
+- `scripts/` - `prepare_colab.py` (leak-free dataset build), `qa_annotations.py`, `canonicalize_annotations.py`, `nn_baseline.py`, `classical_baseline.py` (B2 line fitting, see `docs/classical-baseline.md`), `validate_line_refine.py`, `summarize_runs.py`, `generate.py`, `prepare_roboflow.py`; `runpod/run_experiments.sh` (GPU training driver, see `docs/runpod.md`)
 - `docs/improvement-plan.md` - Prioritized research plan (evaluation, baselines, geometry, model, data)
+- `docs/results.md` - Reported numbers so far (lab runs, baselines), with the code version each came from
 - `configs/` - Training configs: `baseline.json` plus ablations (see `configs/README.md`)
 - `notebooks/` - Kaggle/Colab training notebooks
 - `tests/` - Unit tests (`pytest`; Blender smoke test is skipped outside Blender)
@@ -36,7 +37,8 @@ Badminton court keypoint detection from non-standard camera angles. Research pro
 
 ## Data layout
 
-- `data/images/` + `data/annotations/` - Hand-labeled real images (116 annotations; mostly one hall, several sessions)
+- `data/images/` + `data/annotations/` - Hand-labeled real images (294 images with points as of 2026-11-30; mostly one hall, several sessions)
+- `data/annotations_suggested/` - Machine pre-annotations for review in the annotator (never training data on their own)
 - `data/blender/raw/` - Blender renders + metadata
 - `data/cvn_dataset/` - Roboflow COCO export converted to CVN (its own random split is ignored)
 - `data/colab_data_v2/` - Leak-free merged dataset: `train`, `val`, `test_real`, `test_roboflow` + `manifest.json` (hashes) + `summary.txt`
@@ -80,6 +82,12 @@ python -m src.evaluation.evaluate --checkpoint checkpoints/baseline_s0/best_mode
 
 # GPU runs on RunPod (inside the pod, from the repo root; see docs/runpod.md)
 CONFIGS="baseline" SEEDS="0 1 2" AUTO_STOP=1 bash scripts/runpod/run_experiments.sh
+
+# Line-aware refinement (C1 + C2) is on by default; ablation without it
+python -m src.evaluation.evaluate --checkpoint checkpoints/baseline_s0/best_model.pt --manifest data/colab_data_v2/manifest.json --split test_real --no-line-refine --out results/test_real_nolr.json
+
+# Classical line-fitting baseline (CPU, ~3-5 s/image; --score-threshold=-1e9 accepts every fit)
+python scripts/classical_baseline.py --manifest data/colab_data_v2/manifest.json --eval-split test_real --out results/classical_test_real.json
 
 # Nearest-neighbour baseline
 python scripts/nn_baseline.py --manifest data/colab_data_v2/manifest.json --train-split train --eval-split test_real --out results/nn_test_real.json
