@@ -301,12 +301,16 @@ def run_evaluation(items, predict_fn, use_raw=False, seg_size=REF_LONG_SIDE,
         extra = {"name": item["name"], "source": item["source"], "group": item["group"]}
         inl = get("inlier_mask")
         Hm = get("homography")
-        extra["model_homography"] = Hm is not None
+        h_status = get("homography_status")
+        # A predictor that never fits a homography (NN baseline, homography=False)
+        # is excluded from completeness / model court IoU instead of counting as failures.
+        attempted = Hm is not None or h_status not in (None, "disabled")
+        extra["model_homography"] = (Hm is not None) if attempted else None
         extra["model_inliers"] = int(np.sum(inl)) if inl is not None else None
         H_gt = fit_gt_homography(to_pixels(gt_kps, (h, w)), gt_vis)
         extra["model_court_iou"] = court_iou_homography(
-            H_gt, None if Hm is None else np.asarray(Hm, dtype=np.float64), (h, w))
-        extra["homography_status"] = get("homography_status")
+            H_gt, None if Hm is None else np.asarray(Hm, dtype=np.float64), (h, w)) if attempted else None
+        extra["homography_status"] = h_status
         extra["refine_status"] = get("refine_status")
         extra["line_score"] = get("line_score")
         extra["rejected"] = get("rejected")

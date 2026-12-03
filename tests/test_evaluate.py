@@ -400,3 +400,20 @@ def test_completeness_and_model_court_iou(dataset, tmp_path):
     rows = [json.loads(line) for line in open(tmp_path / "rej_rows.jsonl", encoding="utf-8")]
     assert sum(r["rejected"] for r in rows) == 2
     assert {r["homography_status"] for r in rows} >= {"ok"}
+
+
+class NoHomographyPredictor(FakePredictor):
+    """A predictor that never fits a homography (like the NN baseline)."""
+
+    def predict(self, img):
+        det = super().predict(img)
+        det.homography, det.inlier_mask, det.homography_status = None, None, "disabled"
+        return det
+
+
+def test_no_homography_predictor_is_excluded_from_completeness(dataset):
+    ann_dir, img_dir, truth = dataset
+    summary = evaluate(None, ann_dir, img_dir, predictor=NoHomographyPredictor(truth), n_boot=0)
+    mh = summary["model_homography"]
+    assert mh["n"] == 0
+    assert np.isnan(mh["completeness"]) and np.isnan(mh["court_iou_mean"])

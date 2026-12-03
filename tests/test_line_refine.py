@@ -453,3 +453,53 @@ def test_predictor_runs_end_to_end_with_line_refine(v2_checkpoint):
                              multi_hypothesis=True, reject_threshold=0.2).predict(image, tta=tta)
         assert det.keypoints.shape == (30, 2)
         assert isinstance(det.refine_status, str) and isinstance(det.rejected, bool)
+
+
+# ----------------------------------------------------------------------
+# Homography sign: camera standing on the court (template K0 behind it)
+# ----------------------------------------------------------------------
+
+def _on_court_camera(C=(2.5, 4.3, 1.6), target=(13.4, 1.3, 0.0), pitch_deg=25.0, f=900.0, w=1280, h=720):
+    """Template -> pixel H of a pinhole camera at C (metres, court frame with
+    z up) looking towards ``target``; returned with w > 0 in front."""
+    K = np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]])
+    C = np.asarray(C, dtype=np.float64)
+    fwd = np.asarray(target, dtype=np.float64) - C
+    fwd[2] = 0
+    fwd /= np.linalg.norm(fwd)
+    p = np.deg2rad(pitch_deg)
+    z = np.cos(p) * fwd + np.array([0, 0, -np.sin(p)])
+    x = np.cross(z, [0, 0, 1])
+    x /= np.linalg.norm(x)
+    y = np.cross(z, x)
+    R = np.stack([x, y, z])
+    P = K @ np.hstack([R, (-R @ C)[:, None]])
+    # template (x along the length, y across) -> court frame used above
+    return P[:, [0, 1, 3]] @ np.array([[1, 0, 0], [0, -1, COURT_WIDTH_DOUBLES], [0, 0, 1.0]])
+
+
+def test_fit_orients_homography_when_camera_is_on_court():
+    w, h = 1280, 720
+    Ht = _on_court_camera()
+    pts, depth = project(Ht, COURT_KEYPOINTS_TEMPLATE)
+    vis = (depth > 0) & np.all((pts >= 0) & (pts < [w, h]), axis=1)
+    assert depth[0] < 0 and vis.sum() >= 12        # K0 is behind the camera
+    kps = (pts + np.random.default_rng(1).normal(0, 0.7, pts.shape)) / [w, h]
+
+    H, inl, status = fit_court_homography(kps, vis, (h, w), 0.01, 6)
+    assert status == "ok"
+    assert np.all(project(H, COURT_KEYPOINTS_TEMPLATE[inl])[1] > 0)
+
+    A = canvas_affine((h, w), 640)
+    seg = render_model_lines(A @ Ht, 640, 5).astype(np.float32)
+    fit = estimate_court_homography(kps, vis, (h, w), seg, A, np.ones(30), multi_hypothesis=True,
+                                    line_refine=True, reject_threshold=0.3)
+    assert fit["H"] is not None and not fit["rejected"]
+    assert fit["line_score"] > 0.9
+
+
+@pytest.mark.parametrize("key", ["tol", "min_inliers", "valid", "default_threshold"])
+def test_reserved_hypothesis_options_are_rejected(key):
+    with pytest.raises(ValueError, match=key):
+        estimate_court_homography(np.zeros((30, 2)), np.zeros(30, bool), (720, 1280),
+                                  hypothesis_options={key: 1})

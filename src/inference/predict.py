@@ -243,6 +243,16 @@ def fit_court_homography(keypoints, candidates, image_hw, threshold_frac=0.01, m
     if not has_homography_support(inliers):
         return None, None, "degenerate_inliers"
 
+    # cv2 normalises H[2, 2] = 1, so w > 0 means "in front of the camera" only
+    # when template K0 is. Flip the sign so the inliers have w > 0 (every
+    # depth test downstream relies on it); a vanishing line through the
+    # inliers is not a real camera.
+    _, w_inl = _project(H, COURT_KEYPOINTS_TEMPLATE[inliers])
+    if np.all(w_inl < 0):
+        H = -H
+    elif not np.all(w_inl > 0):
+        return None, None, "inliers_behind_camera"
+
     orient = court_orientation(keypoints, inliers, [h, w])
     if orient is None or orient[0] <= 0:
         return None, None, "mirrored"
@@ -291,6 +301,23 @@ def refine_keypoints(raw, H, candidates, inliers, image_hw, fill="in_frame"):
     return out, proj
 
 
+# select_homography arguments that estimate_court_homography sets itself.
+_RESERVED_HYPOTHESIS_OPTIONS = {
+    "default_threshold": "ransac_threshold",
+    "min_inliers": "min_inliers",
+    "tol": "score_tol",
+    "valid": None,
+}
+
+
+def _check_hypothesis_options(options):
+    bad = sorted(set(options or {}) & set(_RESERVED_HYPOTHESIS_OPTIONS))
+    if bad:
+        hints = ", ".join(f"{k} (use {_RESERVED_HYPOTHESIS_OPTIONS[k]})" if _RESERVED_HYPOTHESIS_OPTIONS[k]
+                          else f"{k} (computed from the seg canvas)" for k in bad)
+        raise ValueError(f"hypothesis_options must not set {hints}")
+
+
 def estimate_court_homography(keypoints, candidates, image_hw, seg=None, A=None, conf=None,
                               ransac_threshold=0.01, min_inliers=6, multi_hypothesis=False,
                               line_refine=False, reject_threshold=None, line_options=None,
@@ -312,6 +339,7 @@ def estimate_court_homography(keypoints, candidates, image_hw, seg=None, A=None,
     Returns a dict: H, inliers, status, line_score (float or None), rejected,
     refine_status.
     """
+    _check_hypothesis_options(hypothesis_options)
     use_seg = seg is not None and A is not None
     out = {"line_score": None, "rejected": False, "refine_status": "not_run"}
     valid = content_region(A, image_hw, np.asarray(seg).shape[0]) if use_seg else None
@@ -431,6 +459,7 @@ class CourtPredictor:
         self.line_refine = line_refine
         self.reject_threshold = reject_threshold
         self.line_options = dict(line_options or {})
+        _check_hypothesis_options(hypothesis_options)
         self.hypothesis_options = dict(hypothesis_options or {})
 
     # -- single forward pass --------------------------------------------

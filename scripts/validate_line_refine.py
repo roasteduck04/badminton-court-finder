@@ -101,15 +101,23 @@ def corrupt_seg(mask, rng, valid):
     return np.clip(seg, 0, 1)
 
 
-def perturb_keypoints(gt_px, vis, rng, sigma, outlier_rate, scale):
-    """Canvas-px noise sigma, outliers displaced 15-60 canvas px; returns
-    original-pixel keypoints."""
+def perturb_keypoints(gt_px, vis, rng, sigma, outlier_rate, scale, confident_outlier_rate=0.3):
+    """Canvas-px noise sigma, outliers displaced 15-60 canvas px.
+
+    Returns (original-pixel keypoints, per-keypoint decoder confidence). The
+    confidence imitates a heatmap peak: Uniform(0.6, 1) for well-placed points,
+    Uniform(0.1, 0.5) for outliers except ``confident_outlier_rate`` of them,
+    which keep a high score (confident mistakes). Without it the shipped C2
+    default would silently lose its "confident" subset."""
     kp = gt_px + rng.normal(0, sigma / scale, gt_px.shape)
     out = vis & (rng.random(len(vis)) < outlier_rate)
     ang = rng.uniform(0, 2 * np.pi, out.sum())
     r = rng.uniform(15, 60, out.sum()) / scale
     kp[out] += np.stack([np.cos(ang), np.sin(ang)], 1) * r[:, None]
-    return kp
+    conf = rng.uniform(0.6, 1.0, len(vis))
+    low = out & (rng.random(len(vis)) >= confident_outlier_rate)
+    conf[low] = rng.uniform(0.1, 0.5, low.sum())
+    return kp, conf
 
 
 def gt_items(data, splits):
@@ -201,7 +209,7 @@ def score(H, raw_norm, cands, inliers, gt_px, vis, image_hw, A, H_gt):
     return res
 
 
-def run_case(raw_px, cands, gt_px, vis, image_hw, seg, A, H_gt, opts, out):
+def run_case(raw_px, conf, cands, gt_px, vis, image_hw, seg, A, H_gt, opts, out):
     h, w = image_hw
     raw_norm = raw_px / [w, h]
     s = A[0, 0]
@@ -211,7 +219,7 @@ def run_case(raw_px, cands, gt_px, vis, image_hw, seg, A, H_gt, opts, out):
         kw["line_options"] = {**opts["line"], **kw.get("line_options", {})}
         kw["hypothesis_options"] = opts["hypothesis"]
         t0 = time.perf_counter()
-        fit = estimate_court_homography(raw_norm, cands, image_hw, seg, A, None, **kw)
+        fit = estimate_court_homography(raw_norm, cands, image_hw, seg, A, conf, **kw)
         dt = time.perf_counter() - t0
         r = score(fit["H"], raw_norm, cands, fit["inliers"], gt_px, vis, image_hw, A, H_gt)
         r["time"] = dt
@@ -301,12 +309,12 @@ def gt_cases(args):
         gt_canvas = project(A, gt_px)[0] / SIZE
         seg = corrupt_seg(render_line_mask(gt_canvas, vis, SIZE, SEG_THICKNESS), rng,
                           content_region(A, (h, w), SIZE))
-        raw = perturb_keypoints(gt_px, vis, rng, args.sigma, args.outliers, A[0, 0])
+        raw, conf = perturb_keypoints(gt_px, vis, rng, args.sigma, args.outliers, A[0, 0])
         H_gt = fit_gt_homography(gt_px, vis)
         # Foreign: the previous annotation's court, stretched to this image.
         foreign = fit_gt_homography(prev[0] * [w, h], prev[1]) if prev is not None else None
         prev = (kps, vis)
-        yield raw, vis.copy(), gt_px, vis, (h, w), seg, A, H_gt, foreign
+        yield raw, conf, vis.copy(), gt_px, vis, (h, w), seg, A, H_gt, foreign
 
 
 def synthetic_cases(args):
@@ -320,8 +328,8 @@ def synthetic_cases(args):
         if not has_homography_support(vis):
             continue
         seg = classical_seg(render_synthetic(H, w, h, rng))
-        raw = perturb_keypoints(P, vis, rng, args.sigma, args.outliers, A[0, 0])
-        yield raw, vis.copy(), P, vis, (h, w), seg, A, H, random_camera(rng, w, h)
+        raw, conf = perturb_keypoints(P, vis, rng, args.sigma, args.outliers, A[0, 0])
+        yield raw, conf, vis.copy(), P, vis, (h, w), seg, A, H, random_camera(rng, w, h)
 
 
 def main(argv=None):
@@ -355,8 +363,8 @@ def main(argv=None):
     line_scores = {}
     for key, title, cases in sources:
         out, sc = {}, {"correct": [], "row_shift": [], "foreign": []}
-        for raw, cands, gt_px, vis, hw, seg, A, H_gt, foreign in cases:
-            run_case(raw, cands, gt_px, vis, hw, seg, A, H_gt, opts, out)
+        for raw, conf, cands, gt_px, vis, hw, seg, A, H_gt, foreign in cases:
+            run_case(raw, conf, cands, gt_px, vis, hw, seg, A, H_gt, opts, out)
             sc["correct"].append(out["magsac"][-1]["line_score"])
             sc["row_shift"].append(_score_of(row_shift_fit(raw, cands, hw), hw, seg, A))
             sc["foreign"].append(_score_of(foreign, hw, seg, A))

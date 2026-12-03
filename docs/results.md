@@ -26,15 +26,16 @@ PCK@10px is at the 640-px long side. "sym" takes the best of the 4 court symmetr
 
 | split | method | PCK@10px | sym PCK@10px | median err (px) | completeness | court IoU |
 |---|---|---|---|---|---|---|
-| test_real | nearest-neighbour label copy (2026-11-06) | 0.0 | 0.1 | 351 | 100 | 42.7 |
-| | classical B2, val threshold (2026-11-30) | 10.2 [5.1, 15.8] | 13.2 | – (> 50% missed) | 18.4 | 17.8 |
-| | classical B2, every fit accepted (2026-11-30) | 14.9 [8.9, 21.6] | 17.9 | 392 | 80.6 | 32.2 |
-| test_roboflow | nearest-neighbour label copy (2026-11-06) | 1.0 | 1.0 | 29.9 | 100 | 78.7 |
-| | classical B2, val threshold (2026-11-30) | 73.9 [60.9, 87.0] | 73.9 | 0.85 | 73.9 | 73.5 |
-| | classical B2, every fit accepted (2026-11-30) | 98.1 [94.4, 100] | 98.1 | 0.71 | 100 | 98.9 |
+| test_real | nearest-neighbour label copy (2026-11-06) | 0.0 | 0.1 | 351 | n/a (no fit) | 42.7 |
+| | classical B2, val threshold (2026-12-03) | 13.2 [7.3, 19.6] | 13.2 | – (> 50% missed) | 18.4 | 17.8 |
+| | classical B2, every fit accepted (2026-12-03) | 17.9 [11.6, 25.3] | 17.9 | 377 | 99.0 | 32.2 |
+| test_roboflow | nearest-neighbour label copy (2026-11-06) | 1.0 | 1.0 | 29.9 | n/a (no fit) | 78.7 |
+| | classical B2, val threshold (2026-12-03) | 73.9 [60.9, 87.0] | 73.9 | 0.71 | 73.9 | 73.7 |
+| | classical B2, every fit accepted (2026-12-03) | 98.1 [94.4, 100] | 98.1 | 0.55 | 100 | 99.2 |
 
 How to read this:
-- **The classical baseline has dropped on test_real.** `docs/classical-baseline.md` reports 37.9 / 44.1% PCK@10, but that was on the 2026-11-01 split, which had 41 test_real images. The current split adds the harder phone sessions. Line fitting alone mostly fails there and finds a court in only 18% of images at its val threshold.
+- **Classical re-run on 2026-12-03 after review fixes:** labels from in-view points only (strict PCK now equals sym PCK), the +0.5 pixel-centre offset (about 1 px), and failed fits now count against completeness. Completeness = share of images with GT points that got a homography.
+- **The classical baseline has dropped on test_real.** `docs/classical-baseline.md` reports 37.9 / 44.1% PCK@10, but that was on the 2026-11-01 split, which had 41 test_real images. The current split adds the harder phone sessions. Line fitting alone mostly fails there and its fits are accepted in only 18% of images at its val threshold.
 - **Broadcast views are solved by geometry alone** (98%), so test_roboflow cannot separate methods.
 
 ## Pending

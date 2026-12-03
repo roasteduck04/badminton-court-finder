@@ -632,6 +632,23 @@ def refine_homography(H, pts, shape, p):
 # Detector
 # ---------------------------------------------------------------------------
 
+def project_canonical(Ho, image_hw):
+    """Project the template with Ho (template -> original pixels, w > 0 in
+    front) and relabel canonically. The labeling uses the in-view points only,
+    as the GT and ``CourtPredictor`` do. Returns (kps (30, 2) normalized,
+    vis (30,), perm name)."""
+    h0, w0 = image_hw
+    v = _hom(COURT_KEYPOINTS_TEMPLATE) @ Ho.T
+    front = v[:, 2] > 0
+    kps = np.full((NUM_KEYPOINTS, 2), np.nan)
+    kps[front] = v[front, :2] / v[front, 2:3] / np.array([w0, h0])
+    inside = front & np.all((kps >= 0) & (kps <= 1), axis=1)
+    _, _, perm = canonicalize(kps, inside.astype(float), image_size=(h0, w0))
+    perm = perm or "identity"
+    kps, vis = permute_keypoints(kps, inside.astype(float), perm)
+    return kps, vis, perm
+
+
 class ClassicalCourtDetector:
     """``predict(bgr)`` -> dict(keypoints (30,2) normalized original coords or
     NaN, visibility (30,), homography (template->original px) or None,
@@ -642,7 +659,8 @@ class ClassicalCourtDetector:
         self.last = None
 
     def _fail(self, status, info):
-        info.update(status=status, homography=None,
+        # homography_status tells the evaluator a fit was attempted (counts in completeness).
+        info.update(status=status, homography_status=status, homography=None,
                     keypoints=np.full((NUM_KEYPOINTS, 2), np.nan),
                     visibility=np.zeros(NUM_KEYPOINTS))
         self.last = info
@@ -722,17 +740,12 @@ class ClassicalCourtDetector:
         if info["score_norm"] < p.score_threshold:
             return self._fail("low_score", info)
 
-        # Back to original pixels, project, canonicalise.
-        Ho = np.diag([1 / s, 1 / s, 1.0]) @ best_H
-        v = _hom(COURT_KEYPOINTS_TEMPLATE) @ Ho.T
-        front = v[:, 2] > 0
-        kps = np.full((NUM_KEYPOINTS, 2), np.nan)
-        kps[front] = v[front, :2] / v[front, 2:3] / np.array([w0, h0])
-        inside = front & np.all((kps >= 0) & (kps <= 1), axis=1)
-        _, _, perm = canonicalize(kps, front.astype(float), image_size=(h0, w0))
-        perm = perm or "identity"
-        kps, vis = permute_keypoints(kps, inside.astype(float), perm)
-        info.update(status="ok", perm=perm, keypoints=kps, visibility=vis,
+        # Back to original pixels, project, canonicalise. Work coordinates are
+        # pixel indices (mask rows / columns, rint sampling); the CVN pixel-centre
+        # convention puts pixel i at i + 0.5, which cv2.resize scales by 1 / s.
+        Ho = np.diag([1 / s, 1 / s, 1.0]) @ np.array([[1, 0, 0.5], [0, 1, 0.5], [0, 0, 1.0]]) @ best_H
+        kps, vis, perm = project_canonical(Ho, (h0, w0))
+        info.update(status="ok", homography_status="ok", perm=perm, keypoints=kps, visibility=vis,
                     homography=Ho @ SYM_MATRIX[perm])
         self.last = info
         return info
@@ -837,13 +850,13 @@ def main(argv=None):
         "params": dataclasses.asdict(params),
         "n_eval": len(evals),
         "status_counts": {s: status.count(s) for s in sorted(set(status))},
-        "completeness": status.count("ok") / len(status) if status else float("nan"),
+        "ok_rate_all_images": status.count("ok") / len(status) if status else float("nan"),
         "time_s_mean": float(np.mean([d["time_s"] for d in diags])) if diags else float("nan"),
         "manifest": args.manifest,
         "eval_split": args.eval_split if args.manifest else args.eval_annotations,
     }
     print_summary(summary)
-    print(f"completeness {summary['meta']['completeness']:.3f}  status {summary['meta']['status_counts']}")
+    print(f"ok rate (all images) {summary['meta']['ok_rate_all_images']:.3f}  status {summary['meta']['status_counts']}")
     if args.out:
         write_outputs(args.out, rows, summary)
         print(f"wrote {os.path.splitext(args.out)[0]}.json/_rows.jsonl/.md")

@@ -59,10 +59,11 @@ def render(Hm, floor=FLOOR, colour=WHITE, extra=(), seed=0):
 
 
 def gt_keypoints(Hm):
-    """Canonical GT keypoints and in-image visibility."""
-    kps = project_points(Hm, COURT_KEYPOINTS_TEMPLATE) / np.array([W, H])
+    """Canonical GT keypoints and in-image visibility. ``render`` draws with
+    pixel-index coordinates, so pixel-centre-convention coordinates are +0.5."""
+    kps = (project_points(Hm, COURT_KEYPOINTS_TEMPLATE) + 0.5) / np.array([W, H])
     vis = np.all((kps >= 0) & (kps <= 1), axis=1).astype(float)
-    _, _, perm = canonicalize(kps, np.ones(30), image_size=(H, W))
+    _, _, perm = canonicalize(kps, vis, image_size=(H, W))
     return permute_keypoints(kps, vis, perm)
 
 
@@ -90,7 +91,7 @@ def detector():
     return _detector()
 
 
-def _check(det, img, Hm, tol_px=3.0):
+def _check(det, img, Hm, tol_px=1.0):
     out = det.predict(img)
     assert out["status"] == "ok", out["status"]
     gt, gvis = gt_keypoints(Hm)
@@ -132,6 +133,8 @@ def test_blank_image_fails(detector):
     assert np.all(np.isnan(out["keypoints"]))
     assert np.all(out["visibility"] == 0)
     assert out["homography"] is None
+    # A failed fit is still an attempt: it must count against completeness.
+    assert out["homography_status"] == out["status"]
 
 
 def test_low_score_fails():
@@ -155,3 +158,26 @@ def test_square_to_quad_maps_corners():
     Hq = cb.square_to_quad(q)[0]
     unit = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=float)
     assert np.allclose(project_points(Hq, unit), q[0])
+
+
+# Template -> pixel homography (1280 x 720) of a real-looking camera whose 30
+# points are all in front but only 9 in view. Labeling with every front point
+# (the old code) and with the in-view points gives different symmetries.
+H_PARTIAL = np.array([
+    [-1.9315186717e-02, -1.3968697969e-01, 1.0000000000e+00],
+    [-4.5080116281e-02, 2.7812069677e-02, 5.3322308974e-01],
+    [7.5672693856e-05, -4.6686087078e-05, 3.6527739123e-04],
+])
+
+
+def test_project_canonical_labels_from_in_view_points():
+    kps, vis, perm = cb.project_canonical(H_PARTIAL, (H, W))
+    assert 4 <= vis.sum() < 30
+    # Fixture guard: the two labelings really differ for this view.
+    v = np.hstack([COURT_KEYPOINTS_TEMPLATE, np.ones((30, 1))]) @ H_PARTIAL.T
+    raw = v[:, :2] / v[:, 2:3] / np.array([W, H])
+    assert np.all(v[:, 2] > 0)
+    perm_all = canonicalize(raw, np.ones(30), image_size=(H, W))[2]
+    assert perm != (perm_all or "identity")
+    # The output is already canonical on the points it reports.
+    assert canonicalize(kps, vis, image_size=(H, W))[2] in (None, "identity")

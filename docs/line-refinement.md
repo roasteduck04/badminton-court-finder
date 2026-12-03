@@ -51,9 +51,13 @@ next to the forward pass.
 Keypoints are GT plus Gaussian noise (σ = 3 canvas px) plus 15 % outliers
 (displaced 15–60 px). Errors are in 640-px canvas pixels, the evaluation's
 reference scale. Errors are compared on images that every method fitted. "fail"
-and IoU (where failure counts as 0) cover all images.
+and IoU (where failure counts as 0) cover all images. Each keypoint also gets a
+synthetic decoder confidence (high for good points, low for 70 % of outliers),
+so C2 uses its shipped default subsets, `all` and `confident`. Numbers below
+were re-measured on 2026-12-03 on the current split; an earlier version of this
+table ran C2 without confidence, i.e. without the `confident` subset.
 
-- **GT-derived** (87 test annotations): the seg is the GT line mask, i.e. the
+- **GT-derived** (149 test annotations): the seg is the GT line mask, i.e. the
   seg training target. It is corrupted with occlusions, parallel distractor
   lines, random strokes, blur and speckle.
 - **Synthetic** (200 images with a known H): rendered courts with neighbours,
@@ -62,30 +66,30 @@ and IoU (where failure counts as 0) cover all images.
 
 | input | method | fail % | H err mean / median | H PCK@5 % | court IoU % |
 |---|---|---|---|---|---|
-| GT-derived | MAGSAC | 8.0 | 5.70 / 2.23 | 87.2 | 84.4 |
-| | C1 keypoints only (α = 0) | 8.0 | 5.43 / 2.16 | 88.5 | 84.9 |
-| | C2 | 2.3 | 3.65 / 2.00 | 91.0 | 89.9 |
-| | C1 | 8.0 | 3.94 / 1.88 | 91.6 | 85.1 |
-| | **C1 + C2** | **2.3** | **3.20 / 1.76** | **95.0** | **90.5** |
+| GT-derived | MAGSAC | 6.0 | 5.58 / 2.43 | 83.2 | 88.7 |
+| | C1 keypoints only (α = 0) | 6.0 | 5.04 / 2.17 | 85.8 | 89.3 |
+| | C2 | 1.3 | 3.26 / 2.14 | 88.2 | 94.7 |
+| | C1 | 6.0 | 3.76 / 1.92 | 89.7 | 89.7 |
+| | **C1 + C2** | **1.3** | **2.54 / 1.72** | **94.3** | **95.3** |
 | Synthetic | MAGSAC | 0.0 | 3.16 / 2.18 | 87.8 | 96.9 |
 | | C1 keypoints only (α = 0) | 0.0 | 2.85 / 1.97 | 90.4 | 97.1 |
-| | C2 | 0.0 | 2.35 / 1.79 | 95.8 | 97.8 |
+| | C2 | 0.0 | 2.31 / 1.78 | 96.2 | 97.9 |
 | | C1 | 0.0 | 1.84 / 1.27 | 96.7 | 98.5 |
-| | **C1 + C2** | **0.0** | **1.44 / 1.08** | **98.6** | **98.9** |
+| | **C1 + C2** | **0.0** | **1.41 / 1.07** | **98.8** | **98.9** |
 
 - **The line term carries the gain.** The α = 0 control, the same optimiser
   without lines, gains little.
-- **C1 + C2 roughly halves the homography error**: 44 % lower on GT-derived
-  input, 54 % lower on synthetic. It also cuts fit failures on GT-derived input
-  from 8 % to 2 %.
+- **C1 + C2 roughly halves the homography error**: mean error 54 % lower on
+  GT-derived input, 55 % lower on synthetic. It also cuts fit failures on
+  GT-derived input from 6 % to 1.3 %.
 - **Choice of α.** These line masks are geometrically exact, so a larger α is
   always better here (synthetic H error 1.84 → 1.06 → 0.57 px at α = 0.5 / 0.7 /
   0.9). A trained seg head will have systematic errors, so α stays at
   PnLCalib's 0.5 until it can be tuned on the trained model's val split.
 - **The default `fill="in_frame"` hides most of the gain.** Inlier keypoints
   keep their decoded positions, and only outliers and unseen points take the
-  reprojection. Output keypoint error moves only 3.93 → 3.19 px (synthetic),
-  while `fill="all"` reaches 1.44 px. Re-decide whether line refinement should
+  reprojection. Output keypoint error moves only 3.93 → 3.17 px (synthetic),
+  while `fill="all"` reaches 1.41 px. Re-decide whether line refinement should
   replace inliers too, using the trained model, where raw keypoint noise may be
   much smaller than σ = 3 px.
 
@@ -94,11 +98,11 @@ wrong fits. Values are the share below each threshold.
 
 | input | fit | median F1 | < 0.2 | < 0.3 | < 0.4 |
 |---|---|---|---|---|---|
-| GT-derived | correct (MAGSAC) | 0.66 | 2 | 4 | 5 |
-| | labels shifted one row | 0.50 | 8 | 15 | 25 |
+| GT-derived | correct (MAGSAC) | 0.60 | 0 | 1 | 4 |
+| | labels shifted one row | 0.46 | 2 | 11 | 30 |
 | Synthetic | correct (MAGSAC) | 0.77 | 0 | 0 | 1 |
-| | labels shifted one row | 0.51 | 3 | 8 | 16 |
-| | another random court | 0.14 | 85 | 97 | 100 |
+| | labels shifted one row | 0.51 | 0 | 6 | 14 |
+| | another random court | 0.14 | 79 | 96 | 100 |
 
 A threshold around 0.3 rejects almost every grossly wrong court and almost no
 correct ones. It catches only a minority of one-row label shifts: those keep

@@ -62,7 +62,7 @@ Not done from the improvement plan: A2 diverse test set, A3 CourtKeyNet data che
 2. **Lab, re-evaluate:** the 3 existing checkpoints with current code: canonical relabel, line-refine on and off, classical baseline, NN. Train nothing new until those numbers are in.
 3. **Docs:** fix CLAUDE.md's stale counts and add a `results/` summary table.
 
-Lab commands. The first line is my guess, since the lab repo path is not recorded; tell me the real one:
+Lab commands (repo at `~/cvn/badminton-court-finder` on the lab PC):
 ```text
 cd ~/cvn/badminton-court-finder && git fetch && git checkout overhaul/review-2026-10-31 && git pull
 for s in 0 1 2; do for sp in test_real test_roboflow; do
